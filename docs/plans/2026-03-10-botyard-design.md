@@ -10,6 +10,7 @@ Botyard is a Slack bot that enables users to create custom agentic workflows ("b
 ## Architecture
 
 **Framework**: Google Agent Development Kit (ADK) with multi-agent coordinator pattern.
+**MCP Connection**: Raw MCP Python SDK (`mcp` package) with Runlayer OAuth — proven pattern from runlayer-experiments. MCP tools are bridged into ADK as FunctionTools.
 **Slack**: slack-bolt with Socket Mode (reusing existing slack-bot setup).
 **Storage**: SQLite for bot configs.
 **LLM**: Configurable — supports Gemini (native ADK) and Claude (via LiteLlm). Default set via env var, overridable per bot.
@@ -22,11 +23,22 @@ Botyard is a Slack bot that enables users to create custom agentic workflows ("b
 
 3. **Intent Agent** (`agents/intent/agent.py`) — ADK LlmAgent that understands bot-building requests. Parses MCP requirements, validates against the catalog, recommends additional MCPs, generates a system prompt, and saves the bot config after user confirmation.
 
-4. **Execution Agent** (`agents/executor/agent.py`) — Dynamically constructed ADK LlmAgent per request. Wired to the bot's configured MCPs via McpToolset. Ephemeral — created per query, torn down after.
+4. **MCP Client** (`mcp_client/`) — Handles Runlayer HTTP+OAuth and stdio MCP connections using the raw MCP SDK (same pattern as runlayer-experiments). Manages token storage, OAuth flows, and session lifecycle. Bridges discovered MCP tools into ADK-compatible FunctionTools.
 
-5. **MCP Catalog** (`config/mcp_catalog.json`) — Pre-registered MCP servers with connection params. Fallback: ask user for details if MCP name not found.
+5. **Execution Agent** (`agents/executor/agent.py`) — Dynamically constructed ADK LlmAgent per request. Wired to the bot's configured MCPs via the MCP Client bridge (not ADK's McpToolset). Ephemeral — created per query, torn down after.
 
-6. **Storage** (`storage/`) — SQLite with a single `bots` table. Pydantic models for validation.
+6. **MCP Catalog** (`config/mcp_catalog.json`) — Pre-registered MCP servers with Runlayer URLs and connection params. Fallback: ask user for details if MCP name not found.
+
+7. **Storage** (`storage/`) — SQLite with a single `bots` table. Pydantic models for validation.
+
+### MCP Integration Strategy (Hybrid)
+
+ADK's built-in `McpToolset` doesn't support Runlayer's OAuth flow natively. Instead:
+
+1. **Connection**: Use raw MCP SDK (`streamablehttp_client` for Runlayer HTTP, `stdio_client` for local MCPs) — same proven pattern from `runlayer-experiments/`.
+2. **Auth**: Reuse `FileTokenStorage` + `OAuthClientProvider` for Runlayer OAuth. Support bearer tokens via env vars or Claude Code credentials as fallback.
+3. **Bridge to ADK**: After `session.list_tools()`, wrap each MCP tool as an ADK `FunctionTool` that calls `session.call_tool(name, args)` under the hood. This lets ADK agents use MCP tools naturally.
+4. **Lifecycle**: MCP sessions are opened per-request, tools are bridged, agent runs, sessions are closed.
 
 ### Data Flow
 
@@ -54,11 +66,15 @@ botyard/
   pyproject.toml
   bot.py                    # Slack bot entry point
   config/
-    mcp_catalog.json        # Pre-registered MCP servers
+    mcp_catalog.json        # Pre-registered MCP servers (Runlayer URLs)
     settings.py             # App settings
   storage/
     db.py                   # SQLite wrapper
     models.py               # Pydantic models (BotConfig, McpConfig)
+  mcp_client/
+    connection.py           # MCP connection manager (HTTP+OAuth, stdio)
+    auth.py                 # OAuth token storage, credential resolution (from runlayer-experiments)
+    bridge.py               # Wraps MCP tools as ADK FunctionTools
   agents/
     router.py               # Keyword routing (no LLM)
     intent/
@@ -74,6 +90,9 @@ botyard/
 
 ### Keyword Routing (Not LLM Routing)
 The router uses simple first-word extraction, not LLM classification. This is fast, deterministic, and sufficient for the MVP. The "build" keyword is reserved.
+
+### Hybrid MCP Integration (Raw SDK + ADK Bridge)
+ADK's `McpToolset` doesn't support Runlayer's OAuth flow. We use the raw MCP Python SDK (proven in runlayer-experiments) for connection/auth, then bridge tools into ADK as `FunctionTool` wrappers. This gives us ADK's agent orchestration with Runlayer's auth pattern.
 
 ### Ephemeral Execution Agents
 Agents are created per-request and destroyed after. No session persistence. MCP connections are established and torn down each time. This matches the MVP's "no conversation context" requirement and avoids connection management complexity.
@@ -116,40 +135,40 @@ class BotConfig(BaseModel):
 
 ## MCP Catalog Example
 
+All Runlayer-hosted MCPs use HTTP transport with OAuth. Local MCPs use stdio.
+
 ```json
 {
   "atlassian": {
     "display_name": "Atlassian (Jira + Confluence)",
     "description": "Query Jira tickets, search Confluence docs",
-    "transport": "stdio",
-    "command": "npx",
-    "args": ["-y", "@anthropic/atlassian-mcp-server"],
-    "env_vars": ["ATLASSIAN_API_TOKEN", "ATLASSIAN_EMAIL", "ATLASSIAN_URL"],
+    "transport": "http",
+    "url": "https://mcp.instacart.tools/api/v1/proxy/c5009ca1-5f9b-4252-be02-5c1953b21f8a/mcp",
+    "auth": "runlayer_oauth",
     "capabilities": ["jira_search", "confluence_search", "ticket_management"]
   },
   "github": {
     "display_name": "GitHub",
     "description": "Query repos, PRs, issues, code search",
-    "transport": "stdio",
-    "command": "npx",
-    "args": ["-y", "@anthropic/github-mcp-server"],
-    "env_vars": ["GITHUB_TOKEN"],
+    "transport": "http",
+    "url": "https://mcp.instacart.tools/api/v1/proxy/<github-proxy-id>/mcp",
+    "auth": "runlayer_oauth",
     "capabilities": ["pr_search", "issue_search", "code_search"]
   },
   "blueberry": {
     "display_name": "Blueberry",
     "description": "Service investigation, deployment analysis, anomaly detection",
     "transport": "http",
-    "url": "https://mcp.instacart.tools/api/v1/proxy/.../mcp",
+    "url": "https://mcp.instacart.tools/api/v1/proxy/<blueberry-proxy-id>/mcp",
+    "auth": "runlayer_oauth",
     "capabilities": ["service_analysis", "deployment_investigation"]
   },
   "glean": {
     "display_name": "Glean",
     "description": "Search internal docs, Slack, knowledge base",
-    "transport": "stdio",
-    "command": "npx",
-    "args": ["-y", "@anthropic/glean-mcp-server"],
-    "env_vars": ["GLEAN_API_TOKEN"],
+    "transport": "http",
+    "url": "https://instacart-be.glean.com/mcp/default",
+    "auth": "glean_oauth",
     "capabilities": ["document_search", "knowledge_search"]
   }
 }
@@ -177,10 +196,13 @@ CREATE TABLE IF NOT EXISTS bots (
 
 - slack-bolt (Slack integration)
 - google-adk (Agent framework)
-- google-genai (Gemini models)
-- litellm (Multi-model support)
+- mcp>=1.6.0 (MCP Python SDK — raw client for Runlayer/OAuth connections)
+- litellm (Multi-model support for ADK)
+- anthropic (Claude API, credential resolution)
 - pydantic (Data validation)
 - aiosqlite (Async SQLite)
+- python-dotenv (Env var management)
+- httpx (HTTP client for MCP connections)
 
 ## Future Considerations (Not MVP)
 
