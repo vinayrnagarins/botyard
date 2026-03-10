@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.mcp_tokens.json
+*.db
+.pytest_cache/
+uv.lock
