@@ -1,0 +1,26 @@
+{
+  "atlassian": {
+    "display_name": "Atlassian (Jira + Confluence)",
+    "description": "Query Jira tickets, search Confluence docs, manage tickets",
+    "transport": "http",
+    "url": "https://mcp.instacart.tools/api/v1/proxy/c5009ca1-5f9b-4252-be02-5c1953b21f8a/mcp",
+    "auth": "runlayer_oauth",
+    "capabilities": ["jira_search", "confluence_search", "ticket_management"]
+  },
+  "github": {
+    "display_name": "GitHub",
+    "description": "Query repos, PRs, issues, code search",
+    "transport": "http",
+    "url": "https://mcp.instacart.tools/api/v1/proxy/a39e2bb7-61cf-4cc6-bf11-4e982a813744/mcp",
+    "auth": "runlayer_oauth",
+    "capabilities": ["pr_search", "issue_search", "code_search"]
+  },
+  "glean": {
+    "display_name": "Glean",
+    "description": "Search internal docs, Slack threads, knowledge base, company information",
+    "transport": "http",
+    "url": "https://mcp.instacart.tools/api/v1/proxy/221f8eb0-6a6e-467a-93dd-03f8839efb4c/mcp",
+    "auth": "runlayer_oauth",
+    "capabilities": ["document_search", "knowledge_search", "slack_search"]
+  }
+}
