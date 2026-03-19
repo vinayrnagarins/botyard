@@ -1,6 +1,8 @@
 """ADK Runner wrapper — executes agents and streams results to Slack."""
+import asyncio
 import logging
 import os
+import time
 from typing import Callable
 
 from google.adk.runners import Runner
@@ -12,6 +14,8 @@ from storage.models import BotConfig
 
 logger = logging.getLogger(__name__)
 
+QUERY_TIMEOUT = 300  # 5 minutes
+
 
 async def run_query(
     bot_config: BotConfig,
@@ -19,26 +23,20 @@ async def run_query(
     say: Callable,
     thread_ts: str,
 ):
-    """Execute a query against a bot's configured MCPs.
-
-    Args:
-        bot_config: The bot configuration to use.
-        query: The user's query text.
-        say: Slack's async say() function for posting messages.
-        thread_ts: Slack thread timestamp for replies.
-    """
+    """Execute a one-shot query against a bot's configured MCPs."""
     await say(text="Working on it...", thread_ts=thread_ts)
 
-    # Set ANTHROPIC_API_KEY for litellm if not already set
     if not os.environ.get("ANTHROPIC_API_KEY"):
         from config.settings import get_anthropic_api_key
         os.environ["ANTHROPIC_API_KEY"] = get_anthropic_api_key()
 
     try:
-        async with executor_session(bot_config) as agent:
+        async with executor_session(bot_config, query=query) as agent:
             if not agent.tools:
                 await say(text="No MCP tools available. Check MCP connections.", thread_ts=thread_ts)
                 return
+
+            logger.info(f"Agent '{agent.name}' ready with {len(agent.tools)} tools")
 
             session_service = InMemorySessionService()
             runner = Runner(
@@ -52,25 +50,49 @@ async def run_query(
                 user_id="slack-user",
             )
 
-            content = types.Content(
-                role="user",
-                parts=[types.Part(text=query)],
-            )
+            response = await _run_query_turn(runner, adk_session.id, query)
 
-            final_response = ""
-            async for event in runner.run_async(
-                user_id="slack-user",
-                session_id=adk_session.id,
-                new_message=content,
-            ):
-                if event.is_final_response() and event.content and event.content.parts:
-                    final_response = event.content.parts[0].text
-
-            if final_response:
-                await say(text=final_response, thread_ts=thread_ts)
+            if response:
+                await say(text=response, thread_ts=thread_ts)
             else:
                 await say(text="No response generated. The query may need more context.", thread_ts=thread_ts)
 
     except Exception as e:
         logger.error(f"Error running query: {e}", exc_info=True)
         await say(text=f"Error: {e}", thread_ts=thread_ts)
+
+
+async def _run_query_turn(runner: Runner, session_id: str, query: str) -> str:
+    """Run a single query turn. Returns response text."""
+    content = types.Content(
+        role="user",
+        parts=[types.Part(text=query)],
+    )
+
+    final_response = ""
+    start = time.time()
+    step = 0
+
+    try:
+        async with asyncio.timeout(QUERY_TIMEOUT):
+            async for event in runner.run_async(
+                user_id="slack-user",
+                session_id=session_id,
+                new_message=content,
+            ):
+                step += 1
+                elapsed = time.time() - start
+                author = getattr(event, "author", "?")
+                is_final = event.is_final_response()
+                logger.info(f"  Step {step} ({elapsed:.1f}s): author={author}, final={is_final}")
+
+                if is_final and event.content and event.content.parts:
+                    final_response = event.content.parts[0].text
+    except TimeoutError:
+        elapsed = time.time() - start
+        logger.error(f"Query timed out after {elapsed:.0f}s")
+        return f"Query timed out after {elapsed:.0f}s. Try a simpler question."
+
+    elapsed = time.time() - start
+    logger.info(f"Query completed in {elapsed:.1f}s ({step} steps)")
+    return final_response
