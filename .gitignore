@@ -2,7 +2,7 @@
 __pycache__/
 *.pyc
 .env
-.mcp_tokens.json
+.mcp_tokens*.json
 *.db
 .pytest_cache/
 uv.lock

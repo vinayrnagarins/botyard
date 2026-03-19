@@ -12,7 +12,12 @@ DB_PATH = PROJECT_ROOT / "botyard.db"
 MCP_CATALOG_PATH = PROJECT_ROOT / "config" / "mcp_catalog.json"
 TOKEN_STORAGE_PATH = PROJECT_ROOT / ".mcp_tokens.json"
 
-DEFAULT_MODEL = os.getenv("DEFAULT_MODEL", "litellm/claude-sonnet-4-20250514")
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
+    "postgresql+asyncpg://botyard:botyard@localhost:5433/botyard",
+)
+
+DEFAULT_MODEL = os.getenv("DEFAULT_MODEL", "anthropic/claude-sonnet-4-20250514")
 SLACK_BOT_TOKEN = os.getenv("SLACK_BOT_TOKEN", "")
 SLACK_APP_TOKEN = os.getenv("SLACK_APP_TOKEN", "")
 

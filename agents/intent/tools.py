@@ -4,7 +4,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from config.catalog import McpCatalog
-from storage.db import BotStore
 from storage.models import BotConfig, McpConfig
 
 
@@ -66,7 +65,7 @@ async def save_bot_config(
     system_prompt: str,
     context_json: str,
     created_by: str,
-    db_path: str,
+    db_url: str | None = None,
 ) -> str:
     """Save a new bot configuration to the database.
 
@@ -78,12 +77,14 @@ async def save_bot_config(
         system_prompt: The system instruction for the execution agent.
         context_json: JSON string of context dict (e.g., {"jira_component": "..."}).
         created_by: Slack user ID.
-        db_path: Path to the SQLite database.
+        db_url: Optional database URL. Defaults to DATABASE_URL from settings.
 
     Returns:
         Success or error message.
     """
     try:
+        from storage.db import BotStore, get_engine
+
         mcps = [McpConfig(**m) for m in json.loads(mcp_configs_json)]
         context = json.loads(context_json)
 
@@ -98,9 +99,11 @@ async def save_bot_config(
             created_at=datetime.now(timezone.utc),
         )
 
-        store = BotStore(Path(db_path))
+        engine = get_engine(db_url)
+        store = BotStore(engine)
         await store.initialize()
         await store.save_bot(config)
+        await engine.dispose()
         return f"Successfully created bot '{name}'."
     except ValueError as e:
         return f"Error: {e}"

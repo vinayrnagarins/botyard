@@ -4,16 +4,27 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+import pytest_asyncio
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
 
 from agents.router import route
 from config.catalog import McpCatalog
-from storage.db import BotStore
+from config.settings import DATABASE_URL
+from storage.db import BotStore, metadata
 from storage.models import BotConfig, McpConfig
 
 
-@pytest.fixture
-def tmp_db(tmp_path):
-    return tmp_path / "test.db"
+@pytest_asyncio.fixture(autouse=True)
+async def setup_db():
+    engine = create_async_engine(DATABASE_URL, echo=False, poolclass=NullPool)
+    async with engine.begin() as conn:
+        await conn.run_sync(metadata.drop_all)
+        await conn.run_sync(metadata.create_all)
+    yield engine
+    async with engine.begin() as conn:
+        await conn.run_sync(metadata.drop_all)
+    await engine.dispose()
 
 
 @pytest.fixture
@@ -50,7 +61,7 @@ def catalog_file(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_full_build_flow(tmp_db, catalog_file):
+async def test_full_build_flow(setup_db, catalog_file):
     """Test: route build -> lookup catalog -> save bot -> route query -> load bot."""
     # 1. Route the build request
     result = route(
@@ -65,7 +76,7 @@ async def test_full_build_flow(tmp_db, catalog_file):
     assert len(lookup["not_found"]) == 0
 
     # 3. Save the bot config
-    store = BotStore(tmp_db)
+    store = BotStore(setup_db)
     await store.initialize()
 
     bot = BotConfig(
@@ -104,13 +115,13 @@ async def test_full_build_flow(tmp_db, catalog_file):
 
 
 @pytest.mark.asyncio
-async def test_unknown_bot_query(tmp_db):
+async def test_unknown_bot_query(setup_db):
     """Routing to an unknown bot keyword should return query type (caller checks DB)."""
     result = route("<@U999> unknownbot do something")
     assert result["type"] == "query"
     assert result["keyword"] == "unknownbot"
 
-    store = BotStore(tmp_db)
+    store = BotStore(setup_db)
     await store.initialize()
     bot = await store.get_bot("unknownbot")
     assert bot is None
@@ -127,13 +138,13 @@ async def test_catalog_recommend_for_goal(catalog_file):
 
 
 @pytest.mark.asyncio
-async def test_bot_config_roundtrip_with_multiple_mcps(tmp_db, catalog_file):
+async def test_bot_config_roundtrip_with_multiple_mcps(setup_db, catalog_file):
     """Test saving and loading a bot with 3 MCPs."""
     catalog = McpCatalog(catalog_file)
     lookup = catalog.lookup(["atlassian", "github", "glean"])
     assert len(lookup["found"]) == 3
 
-    store = BotStore(tmp_db)
+    store = BotStore(setup_db)
     await store.initialize()
 
     bot = BotConfig(
