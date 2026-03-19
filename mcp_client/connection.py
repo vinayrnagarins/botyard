@@ -1,4 +1,5 @@
 """MCP connection manager — connects to Runlayer HTTP or stdio MCP servers."""
+import hashlib
 import logging
 from contextlib import asynccontextmanager
 from datetime import timedelta
@@ -11,6 +12,12 @@ from mcp_client.auth import resolve_runlayer_token, create_oauth_provider
 from storage.models import McpConfig
 
 logger = logging.getLogger(__name__)
+
+
+def _token_path_for_mcp(base_path: Path, mcp_url: str) -> Path:
+    """Generate a unique token storage path per MCP URL."""
+    url_hash = hashlib.md5(mcp_url.encode()).hexdigest()[:12]
+    return base_path.parent / f".mcp_tokens_{url_hash}.json"
 
 
 @asynccontextmanager
@@ -40,14 +47,21 @@ async def _connect_http(mcp_config: McpConfig, token_storage_path: Path):
     }
 
     # Resolve auth — try bearer token first, fall back to OAuth
-    token = resolve_runlayer_token()
+    token = resolve_runlayer_token(mcp_url=url)
 
     if token:
+        logger.info(f"Using bearer token for {mcp_config.name}")
         connect_kwargs["headers"] = {"Authorization": f"Bearer {token}"}
     else:
+        # Use per-MCP token storage to avoid OAuth state conflicts
+        per_mcp_path = _token_path_for_mcp(token_storage_path, url)
+        logger.warning(
+            f"No bearer token found for {mcp_config.name} ({url}). "
+            f"Falling back to OAuth flow — a browser window may open."
+        )
         connect_kwargs["auth"] = create_oauth_provider(
             server_url=url,
-            token_storage_path=token_storage_path,
+            token_storage_path=per_mcp_path,
         )
 
     async with streamablehttp_client(**connect_kwargs) as (read_stream, write_stream, _):

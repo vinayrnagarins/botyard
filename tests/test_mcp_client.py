@@ -12,10 +12,11 @@ def token_file(tmp_path):
     return tmp_path / "tokens.json"
 
 
-def test_token_storage_empty(token_file):
+@pytest.mark.asyncio
+async def test_token_storage_empty(token_file):
     storage = FileTokenStorage(token_file)
-    assert storage.get_tokens() is None
-    assert storage.get_client_info() is None
+    assert await storage.get_tokens() is None
+    assert await storage.get_client_info() is None
 
 
 def test_token_storage_roundtrip(token_file):
@@ -66,6 +67,90 @@ def test_resolve_runlayer_token_none(tmp_path):
     old = os.environ.pop("RUNLAYER_TOKEN", None)
     try:
         token = resolve_runlayer_token(creds_path=creds_path)
+        assert token is None
+    finally:
+        if old is not None:
+            os.environ["RUNLAYER_TOKEN"] = old
+
+
+def test_resolve_runlayer_token_exact_url_match(tmp_path):
+    """Exact serverUrl match takes priority."""
+    creds = {
+        "mcpOAuth": {
+            "key1": {
+                "serverUrl": "https://mcp.instacart.tools/api/v1/proxy/aaa/mcp",
+                "accessToken": "token-aaa",
+            },
+            "key2": {
+                "serverUrl": "https://mcp.instacart.tools/api/v1/proxy/bbb/mcp",
+                "accessToken": "token-bbb",
+            },
+        }
+    }
+    creds_path = tmp_path / ".credentials.json"
+    creds_path.write_text(json.dumps(creds))
+
+    import os
+    old = os.environ.pop("RUNLAYER_TOKEN", None)
+    try:
+        # Exact match for bbb
+        token = resolve_runlayer_token(
+            mcp_url="https://mcp.instacart.tools/api/v1/proxy/bbb/mcp",
+            creds_path=creds_path,
+        )
+        assert token == "token-bbb"
+    finally:
+        if old is not None:
+            os.environ["RUNLAYER_TOKEN"] = old
+
+
+def test_resolve_runlayer_token_domain_fallback(tmp_path):
+    """When no exact match, falls back to any mcp.instacart.tools entry with a token."""
+    creds = {
+        "mcpOAuth": {
+            "key1": {
+                "serverUrl": "https://mcp.instacart.tools/api/v1/proxy/aaa/mcp",
+                "accessToken": "fallback-token",
+            },
+        }
+    }
+    creds_path = tmp_path / ".credentials.json"
+    creds_path.write_text(json.dumps(creds))
+
+    import os
+    old = os.environ.pop("RUNLAYER_TOKEN", None)
+    try:
+        # No exact match for ccc, but aaa has a token on the same domain
+        token = resolve_runlayer_token(
+            mcp_url="https://mcp.instacart.tools/api/v1/proxy/ccc/mcp",
+            creds_path=creds_path,
+        )
+        assert token == "fallback-token"
+    finally:
+        if old is not None:
+            os.environ["RUNLAYER_TOKEN"] = old
+
+
+def test_resolve_runlayer_token_skips_empty_tokens(tmp_path):
+    """Entries with empty accessToken are skipped."""
+    creds = {
+        "mcpOAuth": {
+            "key1": {
+                "serverUrl": "https://mcp.instacart.tools/api/v1/proxy/aaa/mcp",
+                "accessToken": "",
+            },
+        }
+    }
+    creds_path = tmp_path / ".credentials.json"
+    creds_path.write_text(json.dumps(creds))
+
+    import os
+    old = os.environ.pop("RUNLAYER_TOKEN", None)
+    try:
+        token = resolve_runlayer_token(
+            mcp_url="https://mcp.instacart.tools/api/v1/proxy/aaa/mcp",
+            creds_path=creds_path,
+        )
         assert token is None
     finally:
         if old is not None:

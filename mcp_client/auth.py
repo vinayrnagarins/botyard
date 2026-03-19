@@ -12,7 +12,10 @@ from urllib.parse import urlparse, parse_qs
 
 
 class FileTokenStorage:
-    """Store MCP OAuth tokens in a local JSON file."""
+    """Store MCP OAuth tokens in a local JSON file.
+
+    All methods are async to satisfy the MCP SDK's OAuthClientProvider interface.
+    """
 
     def __init__(self, path: Path):
         self.path = path
@@ -29,31 +32,46 @@ class FileTokenStorage:
     def _save(self):
         self.path.write_text(json.dumps(self._data, indent=2, default=str))
 
-    def get_tokens(self):
+    async def get_tokens(self):
         from mcp.shared.auth import OAuthToken
         tokens_data = self._data.get("tokens")
         if tokens_data:
             return OAuthToken(**tokens_data)
         return None
 
-    def set_tokens(self, tokens):
+    async def set_tokens(self, tokens):
         self._data["tokens"] = tokens.model_dump()
         self._save()
 
-    def get_client_info(self):
+    async def get_client_info(self):
         from mcp.shared.auth import OAuthClientInformationFull
         client_data = self._data.get("client_info")
         if client_data:
             return OAuthClientInformationFull(**client_data)
         return None
 
-    def set_client_info(self, client_info):
+    async def set_client_info(self, client_info):
         self._data["client_info"] = client_info.model_dump()
         self._save()
 
 
-def resolve_runlayer_token(creds_path: Path | None = None) -> str | None:
-    """Resolve a Runlayer bearer token from env var or Claude Code credentials."""
+def resolve_runlayer_token(
+    mcp_url: str | None = None,
+    creds_path: Path | None = None,
+) -> str | None:
+    """Resolve a bearer token from env var or Claude Code credentials.
+
+    Args:
+        mcp_url: The specific MCP server URL to find a token for.
+                 Used to match against serverUrl in Claude Code credentials.
+        creds_path: Path to Claude Code credentials file. Defaults to
+                    ~/.claude/.credentials.json.
+
+    Resolution order:
+        1. RUNLAYER_TOKEN env var (global override)
+        2. Exact serverUrl match in mcpOAuth entries
+        3. Any mcp.instacart.tools entry with a valid token (domain fallback)
+    """
     token = os.getenv("RUNLAYER_TOKEN")
     if token:
         return token
@@ -61,18 +79,32 @@ def resolve_runlayer_token(creds_path: Path | None = None) -> str | None:
     if creds_path is None:
         creds_path = Path.home() / ".claude" / ".credentials.json"
 
-    if creds_path.exists():
-        try:
-            creds = json.loads(creds_path.read_text())
-            mcp_oauth = creds.get("mcpOAuth", {})
+    if not creds_path.exists():
+        return None
+
+    try:
+        creds = json.loads(creds_path.read_text())
+        mcp_oauth = creds.get("mcpOAuth", {})
+
+        # Pass 1: exact serverUrl match
+        if mcp_url:
             for _key, value in mcp_oauth.items():
                 server_url = value.get("serverUrl", "")
-                if "mcp.instacart.tools" in server_url:
+                if server_url == mcp_url:
                     access_token = value.get("accessToken", "")
                     if access_token:
                         return access_token
-        except (json.JSONDecodeError, KeyError):
-            pass
+
+        # Pass 2: domain fallback — any mcp.instacart.tools entry with a token
+        for _key, value in mcp_oauth.items():
+            server_url = value.get("serverUrl", "")
+            if "mcp.instacart.tools" in server_url:
+                access_token = value.get("accessToken", "")
+                if access_token:
+                    return access_token
+
+    except (json.JSONDecodeError, KeyError):
+        pass
 
     return None
 

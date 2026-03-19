@@ -5,7 +5,17 @@
     "transport": "http",
     "url": "https://mcp.instacart.tools/api/v1/proxy/c5009ca1-5f9b-4252-be02-5c1953b21f8a/mcp",
     "auth": "runlayer_oauth",
-    "capabilities": ["jira_search", "confluence_search", "ticket_management"]
+    "capabilities": ["jira_search", "confluence_search", "ticket_management"],
+    "tool_filter": [
+      "getAccessibleAtlassianResources",
+      "searchJiraIssuesUsingJql",
+      "getJiraIssue",
+      "addCommentToJiraIssue",
+      "getVisibleJiraProjects",
+      "searchConfluenceUsingCql",
+      "getConfluencePage",
+      "search"
+    ]
   },
   "github": {
     "display_name": "GitHub",
@@ -13,7 +23,18 @@
     "transport": "http",
     "url": "https://mcp.instacart.tools/api/v1/proxy/a39e2bb7-61cf-4cc6-bf11-4e982a813744/mcp",
     "auth": "runlayer_oauth",
-    "capabilities": ["pr_search", "issue_search", "code_search"]
+    "capabilities": ["pr_search", "issue_search", "code_search"],
+    "tool_filter": [
+      "search_pull_requests",
+      "search_issues",
+      "search_code",
+      "pull_request_read",
+      "issue_read",
+      "list_pull_requests",
+      "list_issues",
+      "list_commits",
+      "get_file_contents"
+    ]
   },
   "glean": {
     "display_name": "Glean",

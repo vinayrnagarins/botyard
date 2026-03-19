@@ -61,8 +61,8 @@ async def test_bridge_tool_has_description(mock_mcp_session):
 @pytest.mark.asyncio
 async def test_bridge_tool_execution(mock_mcp_session):
     tools = await mcp_session_to_adk_tools(mock_mcp_session, prefix="atlassian")
-    # Call the tool's underlying function directly
-    result = await tools[0].func(jql="project = CAT")
+    # Call via run_async (BaseTool API)
+    result = await tools[0].run_async(args={"jql": "project = CAT"}, tool_context=None)
     mock_mcp_session.call_tool.assert_called_once_with("jira_search", {"jql": "project = CAT"})
     assert "CAT-123" in result
 
@@ -72,3 +72,13 @@ async def test_bridge_no_prefix(mock_mcp_session):
     tools = await mcp_session_to_adk_tools(mock_mcp_session)
     assert tools[0].name == "jira_search"
     assert tools[1].name == "get_issue"
+
+
+@pytest.mark.asyncio
+async def test_bridge_tool_has_schema(mock_mcp_session):
+    """Verify the tool's FunctionDeclaration includes parameter schema."""
+    tools = await mcp_session_to_adk_tools(mock_mcp_session, prefix="atlassian")
+    decl = tools[0]._get_declaration()
+    assert decl.name == "atlassian__jira_search"
+    # The schema should have the 'jql' parameter
+    assert decl.parameters is not None

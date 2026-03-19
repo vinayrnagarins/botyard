@@ -26,7 +26,16 @@ When a user asks to build a bot:
 Always generate a helpful, specific system prompt for the execution agent that includes:
 - The user's context (team name, JIRA component, etc.)
 - Instructions for how to use each MCP effectively
-- Any domain-specific guidance from the user's request"""
+- Any domain-specific guidance from the user's request
+
+FORMATTING: You are responding in Slack. Use Slack mrkdwn, NOT Markdown:
+- Bold: *bold* (single asterisk, NOT double)
+- Italic: _italic_
+- Bullet lists: use • or - with a space
+- NO ## headings — use *Bold Text* on its own line instead
+- Code: `inline code` or ```code blocks```
+- Links: <url|label>
+Keep responses concise and well-structured."""
 
 
 def create_intent_agent(
